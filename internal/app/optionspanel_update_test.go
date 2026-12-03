@@ -356,3 +356,32 @@ func TestPanelPreservesOwnedPinOnStoppedJournalFailure(t *testing.T) {
 		t.Fatalf("next update blocked: %+v err=%v", got, err)
 	}
 }
+
+// An update that cannot start reports its error in General, which observers
+// read: absolute local paths are cut to their base name there, as in every
+// other group error reply, while daemon.log keeps the full text.
+func TestPanelUpdateStartErrorHidesLocalPaths(t *testing.T) {
+	f := newBridgeFixture(t)
+	p := f.in.panel
+	if err := p.Open(f.ctx, domain.GeneralCommand{MessageID: 10, FromID: 1, Text: "/options"}); err != nil {
+		t.Fatal(err)
+	}
+	panelID := p.lastID
+	launchErr := errors.New("stage update worker: open /Users/someone/Library/state/update-worker-7: permission denied")
+	journalErr := errors.New(`persist failed worker launch state: rename "/Users/someone/Library/state/update.json": disk full`)
+	for _, result := range []updateStartResult{
+		{panelID: panelID, job: domain.UpdateJob{ErrorCode: "worker_launch"}, err: errors.Join(launchErr, journalErr)},
+		{panelID: panelID, err: launchErr},
+	} {
+		if err := p.startFinished(f.ctx, result); err != nil {
+			t.Fatal(err)
+		}
+		text := f.tg.Text(panelID)
+		if strings.Contains(text, "/Users/someone") {
+			t.Fatalf("panel text leaks a local path: %q", text)
+		}
+		if !strings.Contains(text, "…/update-worker-7") || !strings.Contains(text, "permission denied") {
+			t.Fatalf("panel text lost the reason: %q", text)
+		}
+	}
+}

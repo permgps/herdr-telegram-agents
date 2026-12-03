@@ -174,7 +174,7 @@ func (p *panel) startFinished(ctx context.Context, result updateStartResult) err
 	}
 	if result.err != nil && result.job.ErrorCode == "worker_launch" {
 		p.log.Warn("update start failed", slog.String("err", result.err.Error()))
-		text := "<b>Update could not start.</b> " + html.EscapeString(result.err.Error())
+		text := "<b>Update could not start.</b> " + html.EscapeString(groupErrorText(result.err))
 		text += "\nInspect update.json and daemon.log before retrying."
 		return p.show(ctx, result.panelID, view{text, []domain.Button{{Text: "Check again", Data: updateCheckData}}})
 	}
@@ -190,7 +190,7 @@ func (p *panel) startFinished(ctx context.Context, result updateStartResult) err
 	}
 	if result.err != nil {
 		p.log.Warn("update start failed", slog.String("err", result.err.Error()))
-		return p.show(ctx, result.panelID, view{"<b>Update could not start.</b> " + html.EscapeString(result.err.Error()), []domain.Button{{Text: "Check again", Data: updateCheckData}}})
+		return p.show(ctx, result.panelID, view{"<b>Update could not start.</b> " + html.EscapeString(groupErrorText(result.err)), []domain.Button{{Text: "Check again", Data: updateCheckData}}})
 	}
 	return p.show(ctx, result.panelID, view{"<b>Updating to " + html.EscapeString(result.job.TargetTag) + "…</b>\nThe result will appear here when the worker finishes.", nil})
 }
@@ -207,4 +207,16 @@ func (p *panel) restoreUpdate(ctx context.Context, job domain.UpdateJob) error {
 	}
 	p.log.Info("update progress restored", slog.String("job", job.ID), slog.String("phase", job.Phase))
 	return nil
+}
+
+// groupErrorText is err for a reply in the group, which observers read:
+// every line keeps its reason, and absolute local paths are cut to their
+// base name (scrubPaths), as in every other group error reply. The log
+// keeps the full text.
+func groupErrorText(err error) string {
+	lines := strings.Split(strings.TrimSpace(err.Error()), "\n")
+	for i, line := range lines {
+		lines[i] = scrubPaths(strings.TrimSpace(line))
+	}
+	return strings.Join(lines, "\n")
 }
