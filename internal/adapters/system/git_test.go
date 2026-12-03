@@ -421,3 +421,27 @@ func TestGitRunnerRefusesRelativeDir(t *testing.T) {
 		}
 	}
 }
+
+// TestGitRunnerBoundsStderr: stderr is kept up to gitMaxStderr in memory
+// (the rest is read and dropped, so git never blocks on it), and the error
+// text built from it stays that small.
+func TestGitRunnerBoundsStderr(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script stand-in is Unix only")
+	}
+	dir := t.TempDir()
+	script := filepath.Join(dir, "noisy-git")
+	body := "#!/bin/sh\ncase \"$*\" in *--get-regexp*) exit 1 ;; esac\nhead -c 8388608 /dev/zero | tr '\\0' x >&2\nexit 2\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := NewGitRunner(nil)
+	r.bin = script
+	_, err := r.Run(context.Background(), dir, []string{"status"})
+	if err == nil {
+		t.Fatal("noisy git succeeded")
+	}
+	if n := len(err.Error()); n > gitMaxStderr+256 {
+		t.Fatalf("error text is %d bytes, want at most %d", n, gitMaxStderr+256)
+	}
+}

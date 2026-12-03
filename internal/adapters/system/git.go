@@ -26,6 +26,10 @@ const (
 	// listing must not eat the cap of the output /git returns. A probe past
 	// it fails the run, since an unread driver could not be switched off.
 	gitMaxProbe = 1 << 20
+	// gitMaxStderr is the most stderr kept in memory; the rest is read and
+	// dropped, so a repository that makes git print without end cannot grow
+	// the daemon until the timeout.
+	gitMaxStderr = 64 << 10
 	// gitWaitDelay bounds how long a run waits for its pipes once the
 	// timeout killed git: a child that inherited stdout (a hook, a helper)
 	// would otherwise keep Wait blocked until it exits on its own.
@@ -186,8 +190,8 @@ func (r *GitRunner) Run(ctx context.Context, dir string, args []string) (domain.
 	r.log.Debug("[FIX] git safe argv", slog.String("argv", strings.Join(argv, " ")))
 	cmd := r.command(ctx, bin, dir, argv)
 	stdout := &limitedWriter{max: r.maxBytes}
-	var stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = stdout, &stderr
+	stderr := &headWriter{max: gitMaxStderr}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	start := time.Now()
 	runErr := cmd.Run()
 	exit := -1
@@ -235,8 +239,8 @@ func (r *GitRunner) command(ctx context.Context, bin, dir string, argv []string)
 func (r *GitRunner) filters(ctx context.Context, bin, dir string) ([]string, error) {
 	cmd := r.command(ctx, bin, dir, append(append([]string(nil), gitSafeConfig...), gitFilterProbe...))
 	stdout := &limitedWriter{max: gitMaxProbe}
-	var stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = stdout, &stderr
+	stderr := &headWriter{max: gitMaxStderr}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	runErr := cmd.Run()
 	var exitErr *exec.ExitError
 	switch {
@@ -312,3 +316,19 @@ func (w *limitedWriter) Write(p []byte) (int, error) {
 	}
 	return w.buf.Write(p)
 }
+
+// headWriter keeps the first max bytes and drops the rest while still
+// accepting them, so the child never blocks or dies on its stderr.
+type headWriter struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (w *headWriter) Write(p []byte) (int, error) {
+	if room := w.max - w.buf.Len(); room > 0 {
+		w.buf.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
+}
+
+func (w *headWriter) String() string { return w.buf.String() }
