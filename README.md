@@ -30,7 +30,12 @@ Herdr downloads a signed, checksum-verified release binary. The install
 script checks the signature with `ssh-keygen` (OpenSSH 8.1 or newer, present
 on macOS, most Linux distributions and Windows 10+). Without a verified
 signature, installation requires a trusted checksum supplied by the updater;
-otherwise it stops before replacing the binary. Published targets are
+otherwise it stops before replacing the binary. The first install trusts
+this repository's `main`: the install script and the release keys it checks
+against come from the same clone, so the signature guards against a swapped
+release binary, not against someone who can push to `main`. Updates from
+Telegram check releases against the keys compiled into the binary you
+already run. Published targets are
 macOS and Linux on amd64 and arm64, and Windows on amd64. The plugin needs no
 Go toolchain on the machine where it is installed.
 
@@ -99,8 +104,9 @@ They see only the agents you shared, never your group or your other agents,
 and secrets are always masked in what they receive. `/shares` changes rights,
 suspends, resumes or revokes at any time. A grant ends by itself when it
 expires and is suspended when the agent's session changes. Control runs in
-your agent's session with its permissions on your machine, so grant it to
-people you would let type into that terminal.
+your agent's session with its permissions on your machine: it amounts to a
+shell as your user (see [what Control allows](docs/commands.md#what-control-allows)),
+so grant it only to people you would let type into that terminal.
 
 Enable Threaded Mode for the bot in BotFather first. Step-by-step: the
 [private sharing walkthrough](docs/commands.md#sharing-an-agent-privately).

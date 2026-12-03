@@ -208,7 +208,7 @@ func (p *SharePanel) directory(ctx context.Context, v shareSelection, manage boo
 
 func (p *SharePanel) permissions(ctx context.Context, v shareSelection) error {
 	r := v.request
-	body := fmt.Sprintf("Access for recipient <code>%d</code>\nRights: <b>%s</b>\nExpiry: %s\nRepository read: %t · Close agent: %t · Local focus: %t\n\nControl allows use of the agent's existing filesystem and tools. Owners retain control. All new agent output is shared, including results of owner prompts. No history is replayed; screen requests may reveal older visible content.", r.RecipientID, r.Role, expiryText(r.ExpiresAt), r.RepositoryRead, r.CloseAgent, r.LocalFocus)
+	body := fmt.Sprintf("Access for recipient <code>%d</code>\nRights: <b>%s</b>\nExpiry: %s\nRepository read: %t · Close agent: %t · Local focus: %t\n\nControl equals a shell as your user: through prompts, /keys and the agent's own tools the recipient can run any command the agent can. Owners retain control. All new agent output is shared, including results of owner prompts. No history is replayed; screen requests may reveal older visible content.", r.RecipientID, r.Role, expiryText(r.ExpiresAt), r.RepositoryRead, r.CloseAgent, r.LocalFocus)
 	var choices []shareChoice
 	for _, role := range []domain.ShareRole{domain.ShareRead, domain.ShareControl} {
 		n := v
@@ -304,7 +304,7 @@ func (p *SharePanel) Press(ctx context.Context, e domain.ButtonPressed) error {
 		a, _ := p.Agent(v.key)
 		n := v
 		n.action = "activate"
-		return p.show(ctx, v, fmt.Sprintf("Confirm access to <b>%s</b>\nSession: <code>%s</code>\nRecipient and private destination: <code>%d</code>\nRights: %s · expires %s\nRepository read: %t · Close: %t · Focus: %t\n\nControl shares this session and its existing tool permissions. Automatic output goes to every authorized mirror.", html.EscapeString(a.Label()), html.EscapeString(v.key.SessionDigest), v.request.RecipientID, v.request.Role, expiryText(v.request.ExpiresAt), v.request.RepositoryRead, v.request.CloseAgent, v.request.LocalFocus), []shareChoice{{"Confirm grant", n}})
+		return p.show(ctx, v, fmt.Sprintf("Confirm access to <b>%s</b>\nSession: <code>%s</code>\nRecipient and private destination: <code>%d</code>\nRights: %s · expires %s\nRepository read: %t · Close: %t · Focus: %t\n\nControl equals a shell as your user: through prompts, /keys and the agent's own tools the recipient can run any command the agent can. Automatic output goes to every authorized mirror.", html.EscapeString(a.Label()), html.EscapeString(v.key.SessionDigest), v.request.RecipientID, v.request.Role, expiryText(v.request.ExpiresAt), v.request.RepositoryRead, v.request.CloseAgent, v.request.LocalFocus), []shareChoice{{"Confirm grant", n}})
 	case "activate":
 		id, err := p.Capability.Check(ctx)
 		if err != nil {

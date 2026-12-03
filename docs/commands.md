@@ -248,6 +248,28 @@ can preserve grants for that verified session. See
 Owners and other controllers retain access. It does not isolate the recipient's
 requests in a separate operating-system account.
 
+### What Control allows
+
+Treat Control as a shell on your machine as your user, limited only by what
+the agent itself can do. The plugin does not filter what a controller types,
+and it could not: the agent runs commands on request. Concretely, a Control
+recipient can:
+
+- ask the agent to run any command, read or change any file it can reach,
+  and approve its tool prompts with the dialog buttons;
+- with `/keys`, press any key in the pane: `shift+tab` switches Claude Code's
+  permission mode (including to the mode that runs tools without asking),
+  `ctrl+c` can drop the agent and leave a plain shell, and keys typed one by
+  one reach that shell;
+- in Claude Code, send a line that starts with `!`, which Claude Code runs
+  as a shell command without asking;
+- send files into the shared inbox, which the agent can then open.
+
+Read gives none of this: Read recipients see output and screens, and with
+repository-read run the fixed `/git status|diff|log` commands. Grant
+Control only to people you would let sit at that terminal, prefer an expiry,
+and revoke it with `/shares` when the work is done.
+
 | Private action | Required access |
 | --- | --- |
 | `/agents`, `/status`, `/help`, `/screen [N]` | Read or Control |
