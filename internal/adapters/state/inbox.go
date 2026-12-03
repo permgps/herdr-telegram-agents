@@ -47,7 +47,10 @@ type Inbox struct {
 	// MaxTotal is the most the inbox holds in bytes, read on every Save;
 	// nil means defaultInboxMaxTotal.
 	MaxTotal func() int64
-	mu       sync.Mutex
+	// write stores data at path; writeAtomic unless a test injects a
+	// failure.
+	write func(path string, data []byte, mode os.FileMode) error
+	mu    sync.Mutex
 }
 
 var _ domain.InboxStore = (*Inbox)(nil)
@@ -58,7 +61,7 @@ func NewInbox(stateDir string, log *slog.Logger) *Inbox {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Inbox{dir: filepath.Join(stateDir, InboxDirName), log: log, now: time.Now}
+	return &Inbox{dir: filepath.Join(stateDir, InboxDirName), log: log, now: time.Now, write: writeAtomic}
 }
 
 // Dir returns the inbox directory.
@@ -68,9 +71,10 @@ func (i *Inbox) Dir() string { return i.dir }
 // file and rename) and returns the absolute path. A name that is taken
 // gets -2, -3 … before its extension. A name with a path separator or a
 // ".." component is refused. Room is made from the oldest files, shared
-// ones included.
+// ones included, and only once the new file is in place: a failed write
+// deletes nothing.
 func (i *Inbox) Save(_ context.Context, name string, data []byte) (string, error) {
-	return i.save(name, data, i.makeRoom)
+	return i.save(name, data, i.planRoom)
 }
 
 // SaveShared is Save for a file a private recipient sent: it is stored as
@@ -81,7 +85,7 @@ func (i *Inbox) SaveShared(_ context.Context, name string, data []byte) (string,
 	if unsafeInboxName(name) {
 		return "", fmt.Errorf("inbox: unsafe name %q", name)
 	}
-	return i.save(inboxSharedPrefix+name, data, i.makeSharedRoom)
+	return i.save(inboxSharedPrefix+name, data, i.planSharedRoom)
 }
 
 // unsafeInboxName reports a name with a path separator or a ".." component.
@@ -89,7 +93,11 @@ func unsafeInboxName(name string) bool {
 	return name == "" || name != filepath.Base(name) || strings.ContainsAny(name, `/\`) || name == "." || name == ".."
 }
 
-func (i *Inbox) save(name string, data []byte, makeRoom func(need int64) error) (string, error) {
+// save decides which old files make room before it writes and deletes them
+// only after the new file is in place, so a write that fails (disk error,
+// rename failure) leaves every old file where it was. A victim that cannot
+// be deleted afterwards leaves the inbox over quota until the next save.
+func (i *Inbox) save(name string, data []byte, planRoom func(need int64) ([]inboxFile, error)) (string, error) {
 	if unsafeInboxName(name) {
 		return "", fmt.Errorf("inbox: unsafe name %q", name)
 	}
@@ -98,16 +106,22 @@ func (i *Inbox) save(name string, data []byte, makeRoom func(need int64) error) 
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	if err := makeRoom(int64(len(data))); err != nil {
+	victims, err := planRoom(int64(len(data)))
+	if err != nil {
 		return "", err
 	}
 	path, err := i.freePath(name)
 	if err != nil {
 		return "", err
 	}
-	if err := writeAtomic(path, data, inboxFileMode); err != nil {
+	write := i.write
+	if write == nil {
+		write = writeAtomic
+	}
+	if err := write(path, data, inboxFileMode); err != nil {
 		return "", fmt.Errorf("inbox: %w", err)
 	}
+	i.evict(victims)
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		abs = path
@@ -162,52 +176,48 @@ func (i *Inbox) SharedQuota() int64 {
 	return i.limit() / inboxSharedShare
 }
 
-// makeRoom deletes the oldest files until need more bytes fit under the
-// total quota. A file larger than the whole quota is refused.
-func (i *Inbox) makeRoom(need int64) error {
+// planRoom picks the oldest files to delete so that need more bytes fit
+// under the total quota, without deleting anything. A file larger than the
+// whole quota is refused.
+func (i *Inbox) planRoom(need int64) ([]inboxFile, error) {
 	limit := i.limit()
 	if need > limit {
 		i.log.Warn("[FIX] inbox file exceeds the total quota", slog.Int64("bytes", need), slog.Int64("quota", limit))
-		return fmt.Errorf("inbox: %d bytes exceed the %d byte quota: %w", need, limit, domain.ErrFileTooBig)
+		return nil, fmt.Errorf("inbox: %d bytes exceed the %d byte quota: %w", need, limit, domain.ErrFileTooBig)
 	}
 	files, total, err := i.list()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if total+need <= limit {
-		return nil
-	}
+	var victims []inboxFile
 	for _, f := range files {
 		if total+need <= limit {
 			break
 		}
-		if err := os.Remove(f.path); err != nil {
-			i.log.Warn("inbox delete failed", slog.String("path", f.path), slog.String("err", err.Error()))
-			continue
-		}
+		victims = append(victims, f)
 		total -= f.size
-		i.log.Info("[FIX] inbox quota: oldest file deleted", slog.String("path", f.path), slog.Int64("bytes", f.size), slog.Int64("quota", limit))
 	}
 	if total+need > limit {
-		return fmt.Errorf("inbox: no room for %d bytes under the %d byte quota: %w", need, limit, domain.ErrFileTooBig)
+		return nil, fmt.Errorf("inbox: no room for %d bytes under the %d byte quota: %w", need, limit, domain.ErrFileTooBig)
 	}
-	return nil
+	return victims, nil
 }
 
-// makeSharedRoom deletes the oldest shared files until need more bytes fit
-// both under the shared quota (a quarter of the total) and under the total
-// quota. A file larger than the shared quota, or one that would need the
-// owner's files deleted, is refused.
-func (i *Inbox) makeSharedRoom(need int64) error {
+// planSharedRoom picks the oldest shared files to delete so that need more
+// bytes fit both under the shared quota (a quarter of the total) and under
+// the total quota, without deleting anything. A file larger than the shared
+// quota, or one that would need the owner's files deleted, is refused: the
+// owner's files are never victims.
+func (i *Inbox) planSharedRoom(need int64) ([]inboxFile, error) {
 	limit := i.limit()
 	quota := i.SharedQuota()
 	if need > quota {
 		i.log.Warn("[FIX] inbox shared file exceeds the shared quota", slog.Int64("bytes", need), slog.Int64("quota", quota))
-		return fmt.Errorf("inbox: %d bytes exceed the %d byte shared quota: %w", need, quota, domain.ErrFileTooBig)
+		return nil, fmt.Errorf("inbox: %d bytes exceed the %d byte shared quota: %w", need, quota, domain.ErrFileTooBig)
 	}
 	files, total, err := i.list()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var shared int64
 	for _, f := range files {
@@ -220,8 +230,9 @@ func (i *Inbox) makeSharedRoom(need int64) error {
 	if total-shared+need > limit {
 		i.log.Warn("[FIX] inbox shared save refused", slog.Int64("bytes", need), slog.Int64("shared_total", shared), slog.Int64("quota", quota),
 			slog.String("reason", "owner_files"))
-		return fmt.Errorf("inbox: no room for %d shared bytes under the %d byte quota: %w", need, limit, domain.ErrFileTooBig)
+		return nil, fmt.Errorf("inbox: no room for %d shared bytes under the %d byte quota: %w", need, limit, domain.ErrFileTooBig)
 	}
+	var victims []inboxFile
 	for _, f := range files {
 		if shared+need <= quota && total+need <= limit {
 			break
@@ -229,20 +240,34 @@ func (i *Inbox) makeSharedRoom(need int64) error {
 		if !f.shared {
 			continue
 		}
-		if err := os.Remove(f.path); err != nil {
-			i.log.Warn("inbox delete failed", slog.String("file", filepath.Base(f.path)), slog.String("err", err.Error()))
-			continue
-		}
+		victims = append(victims, f)
 		shared -= f.size
 		total -= f.size
-		i.log.Info("[FIX] inbox shared quota: oldest shared file deleted", slog.String("file", filepath.Base(f.path)), slog.Int64("bytes", f.size), slog.Int64("quota", quota))
 	}
 	if shared+need > quota || total+need > limit {
 		i.log.Warn("[FIX] inbox shared save refused", slog.Int64("bytes", need), slog.Int64("shared_total", shared), slog.Int64("quota", quota),
 			slog.String("reason", "no_room"))
-		return fmt.Errorf("inbox: no room for %d shared bytes under the %d byte shared quota: %w", need, quota, domain.ErrFileTooBig)
+		return nil, fmt.Errorf("inbox: no room for %d shared bytes under the %d byte shared quota: %w", need, quota, domain.ErrFileTooBig)
 	}
-	return nil
+	return victims, nil
+}
+
+// evict deletes the files a plan chose, after the new file is in place. A
+// file that is already gone counts as deleted; one that cannot be deleted
+// is logged and leaves the inbox over quota until a later save.
+func (i *Inbox) evict(victims []inboxFile) {
+	limit := i.limit()
+	for _, f := range victims {
+		if err := os.Remove(f.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			i.log.Warn("inbox delete failed, over quota until the next save", slog.String("file", filepath.Base(f.path)), slog.String("err", err.Error()))
+			continue
+		}
+		msg := "[FIX] inbox quota: oldest file deleted"
+		if f.shared {
+			msg = "[FIX] inbox shared quota: oldest shared file deleted"
+		}
+		i.log.Info(msg, slog.String("file", filepath.Base(f.path)), slog.Int64("bytes", f.size), slog.Int64("quota", limit))
+	}
 }
 
 // freePath returns dir/name, or dir/name-N.ext for the first N from 2 that

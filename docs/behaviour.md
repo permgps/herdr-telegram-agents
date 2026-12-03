@@ -1047,7 +1047,9 @@ Files from private Control recipients are stored in the same directory with a
 `shared-` prefix. Together they may fill at most a quarter of `Inbox size`; a
 recipient's save makes room only by deleting older `shared-` files and is
 refused when the owner's files leave no room. The owner's saves may still
-delete any oldest file, shared or not.
+delete any oldest file, shared or not. Either way the old files are deleted
+only after the new file is written: a save that fails (disk error, failed
+rename) deletes nothing.
 
 ## Operators and observers
 
