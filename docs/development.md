@@ -61,6 +61,12 @@ breaks installs with a 404 until the workflow finishes.
 4. Check that the release page lists all six assets, then run
    `make sign-release VERSION=X.Y.Z`:
    - It fetches the tag and downloads `checksums.txt`.
+   - It rebuilds the five binaries from the local tag
+     (`scripts/check-release-build.sh`: a clean clone, the Go version
+     `go.mod` names, the `.goreleaser.yaml` flags) and stops unless every
+     hash matches `checksums.txt`, so the key never signs binaries that were
+     swapped on GitHub or built by a tampered workflow. Go builds are
+     reproducible here; a mismatch means do not sign.
    - It writes `release.txt` (tag, the tag's commit, the checksums lines).
    - It signs it with the offline release key (`ssh-keygen -Y sign`, which
      asks for the passphrase).
@@ -68,7 +74,10 @@ breaks installs with a 404 until the workflow finishes.
      uploads `release.txt` and `release.txt.sig`.
    Until this step the Telegram updater shows the release as `unsigned`.
 5. `sh scripts/verify-install.sh X.Y.Z all`. It clones the tag, so it works
-   before `main` moves, and fails unless the install receipt says
+   before `main` moves, and refuses to run the clone's `install.sh` unless
+   the remote tag is the commit of the local tag you signed (a tag moved on
+   GitHub would otherwise run its code on the machine that holds the key).
+   It fails unless the install receipt says
    `signature verified`. Pass `--allow-unsigned` as the third argument only
    for releases made before signing started.
 6. `git push origin main`.
@@ -84,9 +93,10 @@ moves.
 
 The release key is a dedicated `ssh-ed25519` key with a passphrase, kept
 offline by the maintainer (`~/.ssh/herdr-tg-release` by default,
-`HERDR_TG_SIGNING_KEY` overrides it). It is never stored in GitHub, so
-neither a stolen GitHub session nor a changed workflow can produce a release
-the updater accepts. It was created with:
+`HERDR_TG_SIGNING_KEY` overrides it). It is never stored in GitHub, and
+`make sign-release` signs only binaries it rebuilt itself from the local
+tag, so neither a stolen GitHub session nor a changed workflow can produce a
+release the updater accepts. It was created with:
 
 ```sh
 ssh-keygen -t ed25519 -f ~/.ssh/herdr-tg-release -C herdr-tg-release

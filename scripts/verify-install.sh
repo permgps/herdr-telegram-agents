@@ -17,6 +17,11 @@
 #
 # HERDR_TG_BASE_URL and HERDR_TG_ALLOW_INSECURE_BASE are passed through, so
 # a local snapshot (served over http) can be verified before a tag exists.
+#
+# The clone runs its own install.sh, here on the machine that holds the
+# signing key, so it must be the commit the local tag names (the one
+# sign-release signed): a tag moved on GitHub is refused before any of its
+# code runs.
 set -eu
 
 version=${1:-}
@@ -39,6 +44,13 @@ check_receipt() {
 repo_url=${HERDR_TG_REPO_URL:-https://github.com/permgps/herdr-telegram-agents}
 tag="v${version}"
 
+cd "$(dirname "$0")/.."
+if ! commit=$(git rev-parse --verify --quiet "refs/tags/${tag}^{commit}"); then
+	echo "verify: no local tag ${tag}; fetch it first (git fetch origin refs/tags/${tag}:refs/tags/${tag}) and check it is the commit you signed" >&2
+	exit 1
+fi
+echo "[FIX] verify: ${tag} must be commit ${commit}"
+
 verify_linux() {
 	if ! command -v docker >/dev/null 2>&1; then
 		echo "verify: docker is not installed" >&2
@@ -54,12 +66,18 @@ verify_linux() {
 			-e "HERDR_TG_BASE_URL=${HERDR_TG_BASE_URL:-}" \
 			-e "HERDR_TG_ALLOW_INSECURE_BASE=${HERDR_TG_ALLOW_INSECURE_BASE:-}" \
 			-e "ALLOW_UNSIGNED=${allow_unsigned}" \
+			-e "EXPECTED_COMMIT=${commit}" \
 			debian:bookworm-slim sh -c "
 				set -eu
 				apt-get update -qq >/dev/null
 				apt-get install -y -qq curl ca-certificates git openssh-client >/dev/null
 				git clone --depth 1 --branch ${tag} ${repo_url} /plugin >/dev/null 2>&1
 				cd /plugin
+				head=\$(git rev-parse HEAD)
+				if [ \"\$head\" != \"\$EXPECTED_COMMIT\" ]; then
+					echo \"verify: ${tag} on the remote is \$head, the local tag is \$EXPECTED_COMMIT; refusing to run it\" >&2
+					exit 1
+				fi
 				sh scripts/install.sh
 				if [ -z \"\$ALLOW_UNSIGNED\" ] && ! grep -qx 'signature verified' bin/install-receipt; then
 					echo 'verify: the release signature did not verify' >&2
@@ -81,6 +99,11 @@ verify_macos() {
 	trap 'rm -rf "$dir"' EXIT INT TERM
 	echo "verify: macos in $dir"
 	git clone --depth 1 --branch "$tag" "$repo_url" "$dir/plugin" >/dev/null 2>&1
+	head=$(git -C "$dir/plugin" rev-parse HEAD)
+	if [ "$head" != "$commit" ]; then
+		echo "verify: ${tag} on the remote is ${head}, the local tag is ${commit}; refusing to run it" >&2
+		exit 1
+	fi
 	env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
 		HERDR_TG_BASE_URL="${HERDR_TG_BASE_URL:-}" \
 		HERDR_TG_ALLOW_INSECURE_BASE="${HERDR_TG_ALLOW_INSECURE_BASE:-}" \

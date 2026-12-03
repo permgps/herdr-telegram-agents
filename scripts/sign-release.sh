@@ -9,9 +9,12 @@
 # (`ssh-keygen -Y sign -n herdr-tg-release`). The key is
 # HERDR_TG_SIGNING_KEY (default ~/.ssh/herdr-tg-release); ssh-keygen asks for
 # its passphrase. The signature is checked against
-# scripts/signing/allowed_signers before anything is uploaded. Needs gh, git
-# and ssh-keygen; run it after the release workflow published the tag and
-# before pushing main.
+# scripts/signing/allowed_signers before anything is uploaded. Before it
+# signs, scripts/check-release-build.sh rebuilds the five binaries from the
+# local tag and refuses unless every hash in checksums.txt matches, so the
+# key never signs binaries CI or anyone with the GitHub account swapped in.
+# Needs gh, git, go and ssh-keygen; run it after the release workflow
+# published the tag and before pushing main.
 set -eu
 
 version=${1:-}
@@ -25,7 +28,7 @@ key=${HERDR_TG_SIGNING_KEY:-$HOME/.ssh/herdr-tg-release}
 
 cd "$(dirname "$0")/.."
 
-for tool in gh git ssh-keygen; do
+for tool in gh git go shasum ssh-keygen; do
 	if ! command -v "$tool" >/dev/null 2>&1; then
 		echo "sign-release: $tool is required" >&2
 		exit 1
@@ -73,6 +76,10 @@ if [ "$(grep -c . "$dir/checksums.txt")" != "5" ]; then
 	echo "sign-release: checksums.txt lists unexpected assets" >&2
 	exit 1
 fi
+
+# The signature must mean "built from ${commit}": rebuild from the local tag
+# and refuse anything that differs from what CI uploaded.
+sh scripts/check-release-build.sh "$tag" "$commit" "$dir/checksums.txt"
 
 {
 	printf 'tag %s\ncommit %s\n' "$tag" "$commit"
