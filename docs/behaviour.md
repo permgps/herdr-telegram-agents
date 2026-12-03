@@ -964,9 +964,15 @@ when something was masked:
 
 - API keys and tokens keep a recognisable prefix and their last four
   characters: `sk-…a1b2` (OpenAI and Anthropic), `ghp_…9f3e` and
-  `github_pat_…`, `AKIA…Q7ZX` / `ASIA…`, `xoxb-…d8c1` (Slack), `glpat-…5tq2`
-  (GitLab), `AIza…w9Yc` (Google), `eyJ…7hJk` (JWT), `Bearer …k2m4`,
-  `Basic …ZA==` (HTTP Basic), `sk_live_…`/`rk_test_…` (Stripe).
+  `github_pat_…`, `AKIA…Q7ZX` / `ASIA…`, `xoxb-…d8c1` and `xapp-…` (Slack),
+  `https://hooks.slack.com/services/…x9Qa` (Slack webhooks), `glpat-…5tq2`
+  (GitLab), `AIza…w9Yc` (Google), `hf_…` (Hugging Face), `npm_…`, `pypi-…`,
+  `eyJ…7hJk` (JWT), `Bearer …k2m4`, `Basic …ZA==` (HTTP Basic),
+  `sk_live_…`/`rk_test_…` (Stripe). A token the terminal wrapped across
+  lines is masked whole when the line before each break is full (no
+  trailing space) and the part after it mixes digits with letters (a random
+  token's continuation nearly always does; a word or a list number that
+  starts the next line does not, so it stays on its own line).
 - Values of keys that contain `password`, `passwd`, `pwd`, `secret`,
   `token`, `api_key`, `access_key`, `private_key` or `credential` (also
   inside a longer name such as `DB_PASSWORD`, `AWS_SECRET_ACCESS_KEY`,
@@ -978,8 +984,13 @@ when something was masked:
   `| API_TOKEN | … |` whose value has a digit or a symbol in it (a header
   row such as `| Token | Description |` stays).
 - Credentials in a URL keep the scheme and user:
-  `postgres://app:[redacted]@db/app`.
-- The bot token itself, any string shaped like a Telegram bot token and
+  `postgres://app:[redacted]@db/app`, also without a user
+  (`redis://:[redacted]@cache`).
+- A password on a command line: `mysql -u root -p[redacted]` (also
+  `mysqldump`, `mysqladmin`, `mariadb`; a bare `-p` prompts and `-P` is the
+  port) and `sshpass -p [redacted]`.
+- The bot token itself, any string shaped like a Telegram bot token (also
+  inside a Bot API URL, `…/bot[redacted]/getMe`) and
   `-----BEGIN … PRIVATE KEY-----` blocks (to the `END` line, or to the end of
   the screen when it is cut) become `[redacted]`. Both token forms are found
   also when the terminal wrapped them across lines (a newline with

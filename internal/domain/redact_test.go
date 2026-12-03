@@ -241,3 +241,62 @@ func TestRedactExactOnly(t *testing.T) {
 		t.Fatalf("RedactExact = %q (%v)", got, stats)
 	}
 }
+
+// TestRedactAuditGaps covers secrets the security audit found passing
+// through: tokens a terminal wrapped across lines (the continuation used to
+// leak), URL credentials without a user name, passwords on a mysql or
+// sshpass command line, the bot token inside a Bot API URL when it is not
+// the configured one, and token kinds without a rule.
+func TestRedactAuditGaps(t *testing.T) {
+	r := domain.NewRedactor()
+	anthropic := "sk-" + "ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKlMnOpQr"
+	classic := "ghp_" + "aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xY2zA4"
+	pat := "github_pat_" + "11ABCDEFG0_aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xY2zA4cD6eF8gH0"
+	tg := "9876543210:" + "BBGf3kJd9sLq2mN8pR4tV6wX0yZ1bC3dE5g"
+	cases := []struct {
+		name, in, want, stats string
+	}{
+		{"wrapped anthropic", "key " + anthropic[:40] + "\n  " + anthropic[40:] + " ok", "key sk-…OpQr ok", "openai=1"},
+		{"wrapped classic", "export GH=" + classic[:20] + "\n" + classic[20:], "export GH=ghp_…2zA4", "github=1"},
+		{"wrapped fine-grained", pat[:30] + "\r\n" + pat[30:], "github_pat_…8gH0", "github=1"},
+		{"wrapped bearer", "-H 'Authorization: Bearer abcdefghij0123\n456789klmnop'", "-H 'Authorization: Bearer …mnop'", "bearer=1"},
+		{"next line is not the token", anthropic + "\nexport FOO=1", "sk-…OpQr\nexport FOO=1", "openai=1"},
+		{"next line is a list item", "  1. Yes " + anthropic + "\n  2. No", "  1. Yes sk-…OpQr\n  2. No", "openai=1"},
+		{"line ends with spaces", "use " + anthropic + "  \n  9a key", "use sk-…OpQr  \n  9a key", "openai=1"},
+		{"url without user", "redis://:s3cretpassw0rd@cache.local:6379/0", "redis://:[redacted]@cache.local:6379/0", "urlcreds=1"},
+		{"mysql attached password", "mysql -u root -pS3cretPass app < dump.sql", "mysql -u root -p[redacted] app < dump.sql", "cmdpassword=1"},
+		{"mysqldump", "mysqldump --single-transaction -h db -proot1234 shop", "mysqldump --single-transaction -h db -p[redacted] shop", "cmdpassword=1"},
+		{"sshpass", "sshpass -p 'hunter2!' ssh deploy@host", "sshpass -p '[redacted]' ssh deploy@host", "cmdpassword=1"},
+		{"bot api url", "curl https://api.telegram.org/bot" + tg + "/getMe", "curl https://api.telegram.org/bot[redacted]/getMe", "telegram=1"},
+		{"hugging face", "HF=hf_" + "AbCdEfGhIjKlMnOpQrStUvWxYz01234567", "HF=hf_…4567", "huggingface=1"},
+		{"npm", "//registry.npmjs.org/:_authToken npm_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789", "//registry.npmjs.org/:_authToken npm_…6789", "npm=1"},
+		{"pypi", "pypi-" + "AgEIcHlwaS5vcmcCJDAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMAACKlszLCJ", "pypi-…zLCJ", "pypi=1"},
+		{"slack webhook", "https://hooks.slack.com/services/" + "T0123ABCD/B0456EFGH/abcdefghijklmnopqrstuvwx", "https://hooks.slack.com/services/…uvwx", "slack=1"},
+		{"slack app token", "xapp-" + "1-A0123456789-0123456789012-abcdef", "xapp-…cdef", "slack=1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, stats := r.Redact(tc.in)
+			if got != tc.want || stats.String() != tc.stats {
+				t.Errorf("Redact(%q) = %q (%v), want %q (%s)", tc.in, got, stats, tc.want, tc.stats)
+			}
+			if again, s := r.Redact(got); again != got || s.Total() != 0 {
+				t.Errorf("second pass changed %q to %q", got, again)
+			}
+		})
+	}
+	for _, in := range []string{
+		"mysql -u root -p app",
+		"mysql -h db -P3306 -u app",
+		"mysql -p",
+		"pip install hf_transfer",
+		"npm_config_cache=/tmp/npm",
+		"redis://cache.local:6379/0",
+		"see https://hooks.slack.com/services/",
+		"the bot42 robot",
+	} {
+		if got, stats := r.Redact(in); got != in || stats.Total() != 0 {
+			t.Errorf("Redact(%q) = %q (%v); want unchanged", in, got, stats)
+		}
+	}
+}
