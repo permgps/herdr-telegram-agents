@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/permgps/herdr-telegram-agents/internal/domain"
 )
@@ -315,11 +316,24 @@ func RenderChecks(version string, checks []domain.Check) string {
 	}
 	b.WriteString(title + "\n")
 	for _, c := range checks {
-		fmt.Fprintf(&b, "%s %s: %s\n", c.Mark(), c.Name, c.Detail)
+		fmt.Fprintf(&b, "%s %s: %s\n", c.Mark(), terminalSafe(c.Name), terminalSafe(c.Detail))
 	}
 	ok, warn, fail := domain.Summarize(checks)
 	fmt.Fprintf(&b, "%d ok, %s, %s\n", ok, plural(warn, "warning"), plural(fail, "failure"))
 	return b.String()
+}
+
+// terminalSafe replaces control characters with a space: details quote
+// names other people choose (the group title, topic names, Telegram error
+// texts), and the report goes to a terminal, where ESC, a C1 CSI or a
+// carriage return would run as a sequence or overwrite the line.
+func terminalSafe(s string) string {
+	return strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) {
+			return ' '
+		}
+		return c
+	}, s)
 }
 
 // SendTest posts the test message into General and returns the sentence

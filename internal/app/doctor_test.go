@@ -347,3 +347,19 @@ func TestDoctorQuotaChecks(t *testing.T) {
 		t.Errorf("stale claude = %+v", c)
 	}
 }
+
+// TestRenderChecksStripsTerminalControls: check details quote names other
+// people choose (the group title, topic names, Telegram error texts), and
+// the doctor pane prints the report to a terminal, so an escape sequence
+// in a title must not reach it.
+func TestRenderChecksStripsTerminalControls(t *testing.T) {
+	out := app.RenderChecks("1.0.0", []domain.Check{
+		{Name: "group", Level: domain.CheckOK, Detail: "title \x1b]0;pwned\x07Ops\x1b[2J \u009b31m red\r\nfake line"},
+	})
+	if strings.ContainsAny(out, "\x1b\x07\u009b\r") || strings.Count(out, "\n") != 3 {
+		t.Fatalf("report keeps terminal controls: %q", out)
+	}
+	if !strings.Contains(out, "Ops") || !strings.Contains(out, "fake line") {
+		t.Fatalf("report lost the readable text: %q", out)
+	}
+}
