@@ -805,7 +805,11 @@ A managed install must also resolve to the signed commit: Herdr's
 `resolved_commit` after the install must equal the commit in
 `release.txt`. Otherwise the worker rolls back with `commit_mismatch`.
 This is an additional check after installing by commit, not the first
-check of the selected source. A managed job without a signed
+check of the selected source. The first one is how Herdr fetches: it runs
+`git fetch --depth 1 origin <ref>`, and git takes a full 40-hex ref as the
+object itself, never as a branch or tag of that name. So the updater passes
+only full commits to `--ref`, for the install and for a rollback to the
+old commit alike, and refuses a job whose commit is shorter. A managed job without a signed
 commit fails with `commit_unknown` before anything is touched.
 Detached branches, local changes, another repository, and an incompatible
 Herdr version show the release and a reason without an Update button.

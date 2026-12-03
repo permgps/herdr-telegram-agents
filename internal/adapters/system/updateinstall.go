@@ -108,8 +108,7 @@ func (i *UpdateInstaller) Backup(ctx context.Context, job domain.UpdateJob) (dom
 func (i *UpdateInstaller) Install(ctx context.Context, job domain.UpdateJob) error {
 	switch job.SourceKind {
 	case "github":
-		commit, err := hex.DecodeString(job.TargetCommit)
-		if err != nil || len(commit) != 20 || job.TargetCommit != strings.ToLower(job.TargetCommit) {
+		if !fullCommit(job.TargetCommit) {
 			return fmt.Errorf("managed install requires the signed full commit")
 		}
 		bin := i.HerdrBin
@@ -182,6 +181,12 @@ func (i *UpdateInstaller) Rollback(ctx context.Context, job domain.UpdateJob) er
 		}
 		if job.OldCommit == "" {
 			return fmt.Errorf("old managed commit missing")
+		}
+		if !fullCommit(job.OldCommit) {
+			if i.Log != nil {
+				i.Log.Warn("[FIX] managed rollback refused: old commit is not a full hash", slog.String("job", job.ID))
+			}
+			return fmt.Errorf("managed rollback requires the full old commit")
 		}
 		return i.run(ctx, "", bin, "plugin", "install", "permgps/herdr-telegram-agents", "--ref", job.OldCommit, "--yes")
 	case "local":
@@ -321,4 +326,13 @@ func (i *UpdateInstaller) Receipt(_ context.Context, root string) (domain.Instal
 		i.Log.Debug("install receipt read", slog.String("signature", r.Signature))
 	}
 	return r, nil
+}
+
+// fullCommit reports whether ref is a full lowercase 40-hex commit. Herdr
+// fetches --ref with git fetch, which takes such a ref as the object itself;
+// anything shorter is looked up as a branch or tag name, which whoever can
+// push one chooses.
+func fullCommit(ref string) bool {
+	commit, err := hex.DecodeString(ref)
+	return err == nil && len(commit) == 20 && ref == strings.ToLower(ref)
 }

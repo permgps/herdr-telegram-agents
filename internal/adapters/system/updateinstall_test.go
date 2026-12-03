@@ -80,14 +80,14 @@ func TestUpdateInstallerManagedExactRefsAndWindowsCommand(t *testing.T) {
 		commands = append(commands, bin+" "+strings.Join(args, " "))
 		return nil
 	}}
-	managed := domain.UpdateJob{SourceKind: "github", TargetTag: "v1.2.0", TargetCommit: strings.Repeat("a", 40), OldCommit: "abc123"}
+	managed := domain.UpdateJob{SourceKind: "github", TargetTag: "v1.2.0", TargetCommit: strings.Repeat("a", 40), OldCommit: strings.Repeat("b", 40)}
 	if err := i.Install(context.Background(), managed); err != nil {
 		t.Fatal(err)
 	}
 	if err := i.Rollback(context.Background(), managed); err != nil {
 		t.Fatal(err)
 	}
-	if commands[0] != "herdr plugin install permgps/herdr-telegram-agents --ref "+managed.TargetCommit+" --yes" || commands[1] != "herdr plugin install permgps/herdr-telegram-agents --ref abc123 --yes" {
+	if commands[0] != "herdr plugin install permgps/herdr-telegram-agents --ref "+managed.TargetCommit+" --yes" || commands[1] != "herdr plugin install permgps/herdr-telegram-agents --ref "+managed.OldCommit+" --yes" {
 		t.Fatalf("commands=%v", commands)
 	}
 	i.StateDir = t.TempDir()
@@ -201,5 +201,26 @@ func TestUpdateInstallerReceipt(t *testing.T) {
 	}
 	if _, err := i.Receipt(context.Background(), root); err == nil {
 		t.Fatal("oversized receipt accepted")
+	}
+}
+
+// TestUpdateInstallerManagedRollbackNeedsFullCommit: git fetch takes a full
+// 40-hex ref as the object itself, but an abbreviated one as a branch or
+// tag name, which anyone who can push a branch could choose. Rollback, like
+// install, passes only a full commit to --ref.
+func TestUpdateInstallerManagedRollbackNeedsFullCommit(t *testing.T) {
+	var commands []string
+	i := &UpdateInstaller{HerdrBin: "herdr", RunCommand: func(_ context.Context, _ string, _ []string, bin string, args ...string) error {
+		commands = append(commands, bin+" "+strings.Join(args, " "))
+		return nil
+	}}
+	for _, old := range []string{"abc123", "main", strings.Repeat("A", 40), strings.Repeat("a", 39) + "g"} {
+		job := domain.UpdateJob{SourceKind: "github", TargetCommit: strings.Repeat("a", 40), OldCommit: old}
+		if err := i.Rollback(context.Background(), job); err == nil {
+			t.Errorf("rollback to %q accepted", old)
+		}
+	}
+	if len(commands) != 0 {
+		t.Fatalf("herdr ran: %v", commands)
 	}
 }
