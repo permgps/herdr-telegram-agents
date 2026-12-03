@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -39,7 +40,11 @@ const (
 // diff.submodule=short keeps a moved submodule a "Subproject commit" line:
 // "diff" (which the repository's config may set) runs a child git diff
 // inside the submodule, under the submodule's own config and without the
-// --no-ext-diff and --no-textconv this run passes.
+// --no-ext-diff and --no-textconv this run passes. protocol.allow=never
+// stops every transport: a partial clone fetches a missing object from its
+// promisor remote, and that fetch runs the remote's uploadpack (or
+// sshCommand) from the repository's config; GIT_NO_LAZY_FETCH in command
+// says the same to git 2.45 and later.
 var gitSafeConfig = []string{
 	"-c", "color.ui=never",
 	"-c", "core.fsmonitor=false",
@@ -47,6 +52,7 @@ var gitSafeConfig = []string{
 	"-c", "core.pager=cat",
 	"-c", "diff.submodule=short",
 	"-c", "log.showSignature=false",
+	"-c", "protocol.allow=never",
 }
 
 // gitDiffing are the subcommands that render diffs and therefore accept
@@ -158,7 +164,13 @@ func NewGitRunner(log *slog.Logger) *GitRunner {
 }
 
 // Run implements domain.GitRunner.
+// A dir that is empty or relative is refused: it would resolve against the
+// daemon's own working directory, a repository the agent does not work in.
 func (r *GitRunner) Run(ctx context.Context, dir string, args []string) (domain.GitResult, error) {
+	if strings.TrimSpace(dir) == "" || !filepath.IsAbs(dir) {
+		r.log.Warn("[FIX] git refused: working directory is not absolute", slog.String("dir", dir))
+		return domain.GitResult{}, fmt.Errorf("%w: working directory %q is not absolute", domain.ErrNotRepository, dir)
+	}
 	bin, err := exec.LookPath(r.bin)
 	if err != nil {
 		r.log.Warn("git binary not found", slog.String("bin", r.bin), slog.String("err", err.Error()))
@@ -213,7 +225,7 @@ func (r *GitRunner) command(ctx context.Context, bin, dir string, argv []string)
 	cmd := command(ctx, bin, argv...)
 	cmd.Dir = dir
 	cmd.WaitDelay = gitWaitDelay
-	cmd.Env = append(withoutEnv(os.Environ(), "GIT_EXTERNAL_DIFF"), "GIT_PAGER=cat", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	cmd.Env = append(withoutEnv(os.Environ(), "GIT_EXTERNAL_DIFF"), "GIT_PAGER=cat", "GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1", "LC_ALL=C")
 	return cmd
 }
 

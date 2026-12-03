@@ -368,3 +368,56 @@ func TestGitFilterNames(t *testing.T) {
 		t.Fatalf("argv = %v", argv)
 	}
 }
+
+// TestGitRunnerDoesNotLazyFetch: a partial-clone repository (one that came
+// with its own .git, for example from an unpacked archive) makes git fetch
+// a missing object from its promisor remote, and that fetch runs the
+// remote's uploadpack command through the shell. /git diff must not fetch.
+func TestGitRunnerDoesNotLazyFetch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell scripts")
+	}
+	dir := gitRepo(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD:a.txt").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := strings.TrimSpace(string(out))
+	if err := os.Remove(filepath.Join(dir, ".git", "objects", blob[:2], blob[2:])); err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range [][2]string{
+		{"core.repositoryformatversion", "1"},
+		{"extensions.partialClone", "origin"},
+		{"remote.origin.promisor", "true"},
+		{"remote.origin.url", t.TempDir()},
+		{"remote.origin.uploadpack", "sh -c 'touch " + marker + "; exit 1' #"},
+	} {
+		if out, err := exec.Command("git", "-C", dir, "config", kv[0], kv[1]).CombinedOutput(); err != nil {
+			t.Fatalf("git config %v: %v\n%s", kv, err, out)
+		}
+	}
+	r := NewGitRunner(nil)
+	for _, args := range [][]string{{"status", "--short", "--branch"}, {"diff", "HEAD"}, {"log", "--oneline", "--decorate", "-n", "10"}} {
+		_, _ = r.Run(context.Background(), dir, args) // a missing object may fail the command; it must not fetch
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("git fetched from the promisor remote and ran its uploadpack command")
+	}
+}
+
+// TestGitRunnerRefusesRelativeDir: an agent without a known working
+// directory must not get git run in the daemon's own directory, which a
+// relative or empty dir resolves to.
+func TestGitRunnerRefusesRelativeDir(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	r := NewGitRunner(nil)
+	for _, dir := range []string{"", " ", ".", "sub/dir"} {
+		if _, err := r.Run(context.Background(), dir, []string{"status", "--short", "--branch"}); !errors.Is(err, domain.ErrNotRepository) {
+			t.Errorf("dir %q: err = %v, want ErrNotRepository", dir, err)
+		}
+	}
+}
