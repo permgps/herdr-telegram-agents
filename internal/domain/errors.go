@@ -51,6 +51,11 @@ var (
 	ErrPollerConflict = errors.New("another poller owns this bot")
 	// ErrChatMigrated means the chat id changed; see ChatMigratedError.
 	ErrChatMigrated = errors.New("chat migrated to a new id")
+	// ErrTransient wraps a Telegram failure the adapter treats as passing
+	// (a network error, 429 or 5xx) once its own retries are spent; the
+	// original error stays in the chain. A later attempt may succeed, so a
+	// caller may schedule one; every other failure is final for the call.
+	ErrTransient = errors.New("transient telegram failure")
 	// ErrDisconnected means the Herdr socket connection was lost.
 	ErrDisconnected = errors.New("disconnected from herdr")
 	// ErrAlreadyRunning means another daemon holds the pid file.

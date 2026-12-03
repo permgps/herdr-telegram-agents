@@ -1190,7 +1190,11 @@ History remains until the owner explicitly deletes the mirror or exited-topic
 retention applies. Permission changes are saved before success is reported. If
 saving a revocation fails, access is denied in memory, but **do not restart until
 saving succeeds**: the older on-disk policy may still allow access. Metadata and
-presentation changes are coalesced and flushed at shutdown.
+presentation changes are coalesced and flushed at shutdown. A private topic's
+name or status edit that still fails after the Telegram queue's own retries
+(network error, 429 or 5xx) is tried again up to five attempts in all, 1, 2, 4
+and 8 s apart, and then dropped with `private topic edit dropped after retries`
+in the log; any other failure is final at once.
 
 `sharing.json` is a separate versioned, atomically replaced mode-0600 file in the
 plugin state directory. Corrupt or unsupported state disables guest access and

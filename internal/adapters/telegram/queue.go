@@ -230,12 +230,15 @@ func (q *Queue) execute(runCtx context.Context, j job) error {
 				slog.Any("err", err))
 			return q.sleepErr(runCtx, j, err)
 		}
-		if !isRetryable(err) || try == q.cfg.MaxTries {
+		if !isRetryable(err) {
 			return err
+		}
+		if try == q.cfg.MaxTries {
+			return transient(err)
 		}
 		wait, reason := q.backoff(err, try)
 		if wait < 0 {
-			return err
+			return transient(err)
 		}
 		q.log.Warn("telegram call retry",
 			slog.Int("try", try),
@@ -247,6 +250,13 @@ func (q *Queue) execute(runCtx context.Context, j job) error {
 		}
 	}
 	return err
+}
+
+// transient marks a retryable failure the queue gave up on, so callers
+// outside the adapter can tell it from a final one (domain.ErrTransient).
+// The original error stays in the chain for errors.Is and errors.As.
+func transient(err error) error {
+	return fmt.Errorf("%w: %w", domain.ErrTransient, err)
 }
 
 // backoff chooses the wait before the next attempt: Telegram's retry_after

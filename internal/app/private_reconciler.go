@@ -17,7 +17,7 @@ type PrivateReconciler struct {
 	pending    map[domain.Key]AgentEvent
 	after      map[domain.Key]string
 	retryAt    map[domain.Key]time.Time
-	retryIDs   map[domain.Key]map[string]struct{}
+	retryIDs   map[domain.Key]map[string]int // grant id -> failed attempts
 	retryAfter map[domain.Key]string
 	lifecycle  map[domain.Key]bool
 	Automatic  func() bool
@@ -184,8 +184,8 @@ func (r *PrivateReconciler) flushEvent(ctx context.Context, e AgentEvent) error 
 				calls++
 				err := r.Telegram.EditTopicAt(ctx, m.Address, domain.TopicPatch{Status: &status}, r.Sharing.BindingGuard(g.ID, g.Revision))
 				if err != nil {
-					if privateTopicEditRetryable(err) {
-						r.queueTopicRetry(e.Agent.Key, id)
+					if errors.Is(err, domain.ErrTransient) {
+						r.queueTopicRetry(e.Agent.Key, id, err)
 					} else {
 						if errors.Is(err, domain.ErrForbidden) || errors.Is(err, domain.ErrRecipientUnavailable) {
 							_ = r.Sharing.Reachability(ctx, g.RecipientID, true, r.Now())
@@ -232,8 +232,8 @@ func (r *PrivateReconciler) flushEvent(ctx context.Context, e AgentEvent) error 
 			if errors.Is(err, domain.ErrForbidden) || errors.Is(err, domain.ErrRecipientUnavailable) {
 				_ = r.Sharing.Reachability(ctx, g.RecipientID, true, r.Now())
 			}
-			if privateTopicEditRetryable(err) {
-				r.queueTopicRetry(e.Agent.Key, id)
+			if errors.Is(err, domain.ErrTransient) {
+				r.queueTopicRetry(e.Agent.Key, id, err)
 			} else {
 				delete(r.retryIDs[e.Agent.Key], id)
 			}
@@ -262,28 +262,39 @@ func (r *PrivateReconciler) advanceCursor(key domain.Key, id string) {
 	}
 }
 
-func (r *PrivateReconciler) queueTopicRetry(key domain.Key, id string) {
+// privateTopicRetryMax is how many failed attempts one grant's topic edit
+// gets before it is dropped; the delays between them double from
+// privateTopicRetryDelay (1 s, 2 s, 4 s, 8 s).
+const (
+	privateTopicRetryMax   = 5
+	privateTopicRetryDelay = time.Second
+)
+
+// queueTopicRetry schedules another attempt at grant id's topic edit after a
+// transient failure, or drops it once privateTopicRetryMax attempts failed.
+// Only domain.ErrTransient reaches here: the Telegram queue has already
+// retried the call itself, and every other failure is final.
+func (r *PrivateReconciler) queueTopicRetry(key domain.Key, id string, err error) {
 	if r.retryAt == nil {
 		r.retryAt = map[domain.Key]time.Time{}
 	}
 	if r.retryIDs == nil {
-		r.retryIDs = map[domain.Key]map[string]struct{}{}
+		r.retryIDs = map[domain.Key]map[string]int{}
 	}
 	if r.retryIDs[key] == nil {
-		r.retryIDs[key] = map[string]struct{}{}
+		r.retryIDs[key] = map[string]int{}
 	}
-	r.retryIDs[key][id] = struct{}{}
-	r.retryAt[key] = r.Now().Add(time.Second)
-}
-
-func privateTopicEditRetryable(err error) bool {
-	return !errors.Is(err, domain.ErrTopicGone) &&
-		!errors.Is(err, domain.ErrForbidden) &&
-		!errors.Is(err, domain.ErrRecipientUnavailable) &&
-		!errors.Is(err, domain.ErrBotUnauthorized) &&
-		!errors.Is(err, domain.ErrTopicClosed) &&
-		!errors.Is(err, domain.ErrPollerConflict) &&
-		!errors.Is(err, domain.ErrChatMigrated)
+	failed := r.retryIDs[key][id] + 1
+	if failed >= privateTopicRetryMax {
+		delete(r.retryIDs[key], id)
+		if r.Log != nil {
+			r.Log.Warn("private topic edit dropped after retries", slog.String("grant_id", id),
+				slog.Int("attempts", failed), slog.String("err", err.Error()))
+		}
+		return
+	}
+	r.retryIDs[key][id] = failed
+	r.retryAt[key] = r.Now().Add(privateTopicRetryDelay << (failed - 1))
 }
 
 // Sweep applies the existing exited-topic retention option without group
