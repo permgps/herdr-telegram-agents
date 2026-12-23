@@ -26,10 +26,16 @@ type PrivateDashboard struct {
 	// menu is the command list last published per recipient; setMyCommands
 	// runs only when it changes.
 	menu map[int64]string
+	// album is the last album answered per recipient: its files arrive as
+	// separate messages and share one answer.
+	album map[int64]string
 }
 
+// privateNotSent opens the answer to a message no agent can receive.
+const privateNotSent = "⚠️ Not sent to an agent: only messages written in an agent's own topic reach it. Press Open and write in that topic.\n\n"
+
 func NewPrivateDashboard(c *PrivateControl, r *PrivateReconciler, username string, menus domain.PrivateCommandRegistrar) *PrivateDashboard {
-	return &PrivateDashboard{Control: c, Reconciler: r, BotUsername: username, menus: menus, last: map[int64]string{}, refreshed: map[int64]time.Time{}, menu: map[int64]string{}}
+	return &PrivateDashboard{Control: c, Reconciler: r, BotUsername: username, menus: menus, last: map[int64]string{}, refreshed: map[int64]time.Time{}, menu: map[int64]string{}, album: map[int64]string{}}
 }
 
 func (d *PrivateDashboard) Handle(ctx context.Context, e domain.PrivateMessage) error {
@@ -39,7 +45,50 @@ func (d *PrivateDashboard) Handle(ctx context.Context, e domain.PrivateMessage) 
 	if strings.HasPrefix(e.Text, "/help") {
 		return d.Control.notice(ctx, e, privateHelp)
 	}
-	return d.Refresh(ctx, e.Contact.ActorID, true)
+	return d.answer(ctx, e)
+}
+
+// answer replies where the recipient wrote with the agents shared with them,
+// then refreshes the pinned overview. The overview alone is edited in place
+// in another topic, so without the reply the bot looks dead.
+func (d *PrivateDashboard) answer(ctx context.Context, e domain.PrivateMessage) error {
+	recipient := e.Contact.ActorID
+	if e.Attachment != nil && e.Attachment.GroupID != "" {
+		if d.album[recipient] == e.Attachment.GroupID {
+			return nil
+		}
+		d.album[recipient] = e.Attachment.GroupID
+	}
+	st, grants := d.active(recipient)
+	text := d.overview(st, grants)
+	notSent := len(grants) > 0 && !asksOverview(e.Text)
+	if notSent {
+		text = privateNotSent + text
+	}
+	_, replyErr := d.Control.Telegram.SendAt(ctx, e.Address, domain.Outgoing{Text: text, HTML: true, ReplyTo: e.MessageID, MaxParts: 1}, d.guard(grants))
+	attrs := []any{slog.Int64("recipient_id", recipient), slog.Int("thread_id", e.Address.ThreadID), slog.Int("grants", len(grants)), slog.Bool("sent", replyErr == nil)}
+	if notSent {
+		d.Control.log().Info("[FIX] private message outside an agent topic answered", attrs...)
+	} else {
+		d.Control.log().Debug("[FIX] private overview answered", attrs...)
+	}
+	// Without an overview topic an explicit refresh would post the same text
+	// a second time.
+	return errors.Join(replyErr, d.Refresh(ctx, recipient, st.ServiceTopics[recipient].ThreadID != 0))
+}
+
+// asksOverview reports whether text is a command the agent list answers.
+func asksOverview(text string) bool {
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return false
+	}
+	word, _, _ := strings.Cut(strings.ToLower(fields[0]), "@")
+	switch word {
+	case "/start", "/agents", "/status":
+		return true
+	}
+	return false
 }
 
 func (d *PrivateDashboard) active(recipient int64) (domain.SharingState, []domain.ShareGrant) {
@@ -65,10 +114,13 @@ func (d *PrivateDashboard) active(recipient int64) (domain.SharingState, []domai
 	return st, grants
 }
 
-func (d *PrivateDashboard) Refresh(ctx context.Context, recipient int64, explicit bool) error {
+// overview renders the agent list, as HTML, for the pinned message and the
+// replies.
+func (d *PrivateDashboard) overview(st domain.SharingState, grants []domain.ShareGrant) string {
+	if len(grants) == 0 {
+		return "Your shared agents\nNo active grants. The owner can share an agent after you contact this bot."
+	}
 	c := d.Control
-	st, grants := d.active(recipient)
-	guard := d.guard(grants)
 	text := "Your shared agents\n"
 	for _, g := range grants {
 		a, _ := c.Agent(g.Key)
@@ -85,9 +137,14 @@ func (d *PrivateDashboard) Refresh(ctx context.Context, recipient int64, explici
 			text += fmt.Sprintf(" · <a href=\"https://t.me/%s?start=mirror_%s\">Open</a>", html.EscapeString(d.BotUsername), html.EscapeString(m.NavigationID))
 		}
 	}
-	if len(grants) == 0 {
-		text += "No active grants. The owner can share an agent after you contact this bot."
-	}
+	return text
+}
+
+func (d *PrivateDashboard) Refresh(ctx context.Context, recipient int64, explicit bool) error {
+	c := d.Control
+	st, grants := d.active(recipient)
+	guard := d.guard(grants)
+	text := d.overview(st, grants)
 	if !explicit && d.last[recipient] == text && c.Now().Sub(d.refreshed[recipient]) < 5*time.Minute {
 		return nil
 	}

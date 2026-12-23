@@ -83,6 +83,14 @@ func TestSharePanelExplicitConfirmationAndActorBinding(t *testing.T) {
 	if len(st.Grants) != 1 {
 		t.Fatal("grant not persisted")
 	}
+	// The panel that replaced the confirmation says the grant worked.
+	if got := tg.Text(message); !strings.HasPrefix(got, "✅ <b>Access granted</b>") || !strings.Contains(got, "<code>10</code> · read · no expiry") {
+		t.Fatalf("no success line after the confirmation: %q", got)
+	}
+	choose("Recipients")
+	if strings.Contains(tg.Text(message), "Access granted") {
+		t.Fatal("success line outlived its screen")
+	}
 	for _, g := range st.Grants {
 		if g.RecipientID != 10 || g.Role != domain.ShareRead || !g.ExpiresAt.IsZero() {
 			t.Fatalf("wrong grant: %+v", g)

@@ -213,6 +213,11 @@ func (p *PrivateControl) Handle(ctx context.Context, e domain.PrivateMessage) er
 		return p.Overview(ctx, e)
 	}
 	o, ok := p.resolve(e)
+	// A topic Telegram opened for the recipient's own message, or one whose
+	// access ended: the overview answers with links to the live topics.
+	if p.Overview != nil && (!ok || st.Grants[o.GrantID].State != domain.GrantActive) {
+		return p.Overview(ctx, e)
+	}
 	if !ok {
 		return p.notice(ctx, e, "No active shared agent in this topic. Use /agents.")
 	}

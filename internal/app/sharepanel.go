@@ -259,6 +259,14 @@ func expiryText(t time.Time) string {
 	return t.UTC().Format("2006-01-02 15:04 UTC")
 }
 
+// untilText is expiryText for a line that has no "expires" label.
+func untilText(t time.Time) string {
+	if t.IsZero() {
+		return expiryText(t)
+	}
+	return "until " + expiryText(t)
+}
+
 func (p *SharePanel) Press(ctx context.Context, e domain.ButtonPressed) error {
 	p.refsMu.Lock()
 	v, ok := p.refs[e.Data]
@@ -320,7 +328,8 @@ func (p *SharePanel) Press(ctx context.Context, e domain.ButtonPressed) error {
 				return err
 			}
 		}
-		return p.grants(ctx, v)
+		a, _ := p.Agent(g.Key)
+		return p.grantsAfter(ctx, v, fmt.Sprintf("✅ <b>Access granted</b> to %s\n<code>%d</code> · %s · %s\nThe recipient must write in this agent's topic in their chat with the bot.\n\n", html.EscapeString(a.Label()), g.RecipientID, g.Role, untilText(g.ExpiresAt)))
 	case "grants":
 		return p.grants(ctx, v)
 	case "grant":
@@ -414,6 +423,13 @@ func (p *SharePanel) Press(ctx context.Context, e domain.ButtonPressed) error {
 }
 
 func (p *SharePanel) grants(ctx context.Context, v shareSelection) error {
+	return p.grantsAfter(ctx, v, "")
+}
+
+// grantsAfter shows the grant list under head, the outcome of the action
+// that led to it. The list replaces the confirmation in place, so without
+// head a new grant looks like nothing happened.
+func (p *SharePanel) grantsAfter(ctx context.Context, v shareSelection, head string) error {
 	st, ok := p.Sharing.Snapshot()
 	if !ok {
 		return ErrSharingUnavailable
@@ -427,7 +443,7 @@ func (p *SharePanel) grants(ctx context.Context, v shareSelection) error {
 	sort.Slice(grants, func(i, j int) bool { return grants[i].ID < grants[j].ID })
 	pages := max(1, (len(grants)+9)/10)
 	v.page = min(max(0, v.page), pages-1)
-	body := fmt.Sprintf("Shared access · %d grants · page %d/%d\nRevocation stops new dispatches. Running work cannot be recalled. History is retained.", len(grants), v.page+1, pages)
+	body := head + fmt.Sprintf("Shared access · %d grants · page %d/%d\nRevocation stops new dispatches. Running work cannot be recalled. History is retained.", len(grants), v.page+1, pages)
 	var choices []shareChoice
 	for _, g := range grants[min(v.page*10, len(grants)):min((v.page+1)*10, len(grants))] {
 		body += fmt.Sprintf("\n%d · %s · %s", g.RecipientID, g.Role, g.State)

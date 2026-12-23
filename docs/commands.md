@@ -228,8 +228,10 @@ capability when granting access; the owner group still works if it is disabled.
    buttons for more than ten contacts. Duplicate display names are allowed.
 3. Choose **Read** (the default) or **Control**, optional capabilities, and an
    expiry: one hour, one day, seven days, or no expiry. Review and confirm.
-4. The recipient gets a private agent topic and an access card. Existing output
-   is not replayed. New output is shared, including results of owner prompts.
+4. The panel answers `✅ Access granted`, and the recipient gets a private agent
+   topic and an access card. Existing output is not replayed. New output is
+   shared, including results of owner prompts. The recipient must write in that
+   topic: messages elsewhere in the chat do not reach the agent.
 5. Use `/shares` in the owner topic to change rights or expiry, suspend/resume,
    revoke, repair an uncertain topic creation, or explicitly delete its history.
    In General, `/shares` covers all agents and `/share` manages the directory.
@@ -305,10 +307,17 @@ screen requests still work. Resuming requests at most the current relevant
 update. Global owner administration and unknown slash commands are refused in
 private topics, even when the recipient is also an owner operator.
 
-`/agents` opens a scoped service topic with status/screen/pause buttons. Each
-refresh replaces the previous buttons of that overview, so repeating `/agents`
-never crowds out another recipient's buttons. Its bot
-links identify only an opaque mirror reference and recheck the actual sender.
+A message outside an agent's topic is never sent to an agent. That includes
+topics Telegram opens for the recipient's own messages and topics whose access
+has ended, even when they carry the agent's name. The bot replies
+`⚠️ Not sent to an agent` with the shared agents and an **Open** link for each;
+an album gets one reply. `/start` and `/agents` answer with that list in any
+topic, and `/status` does outside an agent's topic.
+
+The same messages refresh the pinned overview, a scoped service topic with
+status/screen/pause buttons. Each refresh replaces the previous buttons of that
+overview, so repeating `/agents` never crowds out another recipient's buttons.
+Bot links identify only an opaque mirror reference and recheck the actual sender.
 Telegram may require manually opening the topic after following a link. Private
 navigation does not use group `t.me/c` links.
 
